@@ -58,6 +58,8 @@ uv run python -m meds_etl.omop \
 
 The C++ backend only accelerates **Stage 2** (external sort of MEDS Unsorted → MEDS). Stage 1 (OMOP → unsorted events) is always Python/Polars.
 
+> **Note:** If any input file fails to convert, the run **aborts before MEDS assembly** so a partial extract is never published, and the intermediate output is cleaned up. To instead skip failed files and build the extract from whatever converted successfully, pass `--allow-partial`.
+
 ### Pure Python Alternative
 
 For environments without C++ compilation, `omop_streaming.py` uses Polars' streaming engine for memory-efficient sorting:
