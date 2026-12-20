@@ -90,6 +90,41 @@ def test_etl_fails_closed_on_table_error(tmp_path: Path, monkeypatch):
             low_memory=True,
         )
     assert not (output / "data").exists()
+    # The aborted run must not leave intermediate output behind.
+    assert not (output / "temp").exists()
+
+
+def test_etl_allow_partial_skips_failed_files(tmp_path: Path, monkeypatch):
+    """allow_partial=True builds the extract from files that converted successfully."""
+    import meds_etl.omop as omop
+
+    source = tmp_path / "omop"
+    source.mkdir()
+    write_minimal_omop(source)
+
+    original_worker = omop.process_omop_file_worker
+
+    def failing_measurement(task):
+        if task[1] == "measurement":
+            return {"success": False, "file": "measurement.parquet", "table": "measurement", "error": "bad mapping"}
+        return original_worker(task)
+
+    monkeypatch.setattr(omop, "process_omop_file_worker", failing_measurement)
+    output = tmp_path / "output"
+    run_omop_to_meds_etl(
+        source,
+        output,
+        write_config(tmp_path / "config.json", MINIMAL_CONFIG),
+        num_workers=1,
+        num_shards=1,
+        backend="polars",
+        low_memory=True,
+        allow_partial=True,
+    )
+    result = pl.read_parquet(str(output / "data/*.parquet"))
+    codes = set(result["code"].to_list())
+    assert "MEDS_BIRTH" in codes  # The table that converted survives.
+    assert not any(c.startswith("MEAS/") for c in codes)  # The failed table is skipped, not aborting the run.
 
 
 def _assert_meds_output(output_dir: Path, expected_min_rows: int = 1) -> pl.DataFrame:

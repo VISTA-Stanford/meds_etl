@@ -233,12 +233,19 @@ def run_omop_to_meds_etl(
     parallel_shards: bool = False,
     process_method: str = "spawn",
     force_refresh: bool = False,
+    allow_partial: bool = False,
 ):
     """
     Run OMOP to MEDS ETL pipeline.
 
     Stage 1: OMOP → MEDS Unsorted (Python/Polars)
     Stage 2: External Sort (meds_etl_cpp or Python fallback)
+
+    By default, any input-file conversion failure aborts the run before MEDS
+    assembly so a partial extract is never published. Set ``allow_partial=True``
+    (CLI: ``--allow-partial``) to restore best-effort behavior, where failed
+    files are logged and skipped and the extract is built from whatever
+    converted successfully.
     """
     print("\n" + "=" * 70)
     print("OMOP → MEDS ETL PIPELINE")
@@ -493,8 +500,16 @@ def run_omop_to_meds_etl(
             print(f"   - {f.get('table', 'unknown'):20s} / {f['file']}: {f.get('error', 'Unknown error')}")
             if "traceback" in f and verbose:
                 print(f"     {f['traceback']}")
-        raise RuntimeError(
-            f"OMOP conversion failed for {len(failures)} files; refusing to publish a partial MEDS extract"
+        if not allow_partial:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise RuntimeError(
+                f"OMOP conversion failed for {len(failures)} files; refusing to publish a partial MEDS extract. "
+                "Pass allow_partial=True (CLI: --allow-partial) to build the extract from the files that "
+                "converted successfully."
+            )
+        print(
+            f"\n⚠️  Continuing with a PARTIAL extract: {len(failures)} failed files will be skipped "
+            "(allow_partial=True)."
         )
 
     written_files = list(unsorted_dir.glob("*.parquet"))
@@ -621,6 +636,12 @@ def main():
         help="Multiprocessing start method. Default: spawn",
     )
     parser.add_argument("--force-refresh", action="store_true", help="Delete existing output directory if it exists")
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Skip failed input files and build the extract from those that converted successfully "
+        "(default: abort on any conversion failure)",
+    )
 
     args = parser.parse_args()
 
@@ -636,6 +657,7 @@ def main():
         parallel_shards=args.parallel_shards,
         process_method=args.process_method,
         force_refresh=args.force_refresh,
+        allow_partial=args.allow_partial,
     )
 
 
